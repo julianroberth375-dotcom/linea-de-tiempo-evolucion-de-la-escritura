@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Línea de Tiempo 3D</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Monoton&family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #02020a; font-family: 'Montserrat', sans-serif; }
+        
+        #scene-container { 
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1; 
+        } 
+        
+        #label-container { 
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2; 
+            /* CLAVE: Permite que los eventos pasen al canvas de abajo */
+            pointer-events: none; 
+        } 
+        
+        #scene-container canvas {
+            pointer-events: auto; 
+        }
+
+        .node-label {
+            color: #00FFFF;
+            padding: 5px 10px;
+            border-radius: 5px;
+            font-size: 14px;
+            text-shadow: 0 0 5px #00FFFF;
+            pointer-events: none;
+            /* Estilo Lettering */
+            font-family: 'Monoton', sans-serif;
+            font-size: 18px; 
+        }
+
+        #info-panel {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 90%; 
+            max-width: 400px; 
+            background: rgba(10, 20, 40, 0.98);
+            color: white;
+            padding: 20px;
+            border: 2px solid #00FFFF;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.5);
+            z-index: 100;
+            display: none;
+            border-radius: 10px;
+            pointer-events: auto; 
+        }
+        
+        #info-panel h2 { 
+            color: #00FFFF; 
+            margin-top: 0; 
+            font-size: 1.8em; 
+            /* APLICACIÓN DE LETTERING AL TÍTULO DEL PANEL */
+            font-family: 'Monoton', cursive; 
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.8);
+        }
+        
+        #info-panel p { font-size: 0.9em; }
+        #event-image { max-width: 100%; height: auto; display: block; margin: 10px auto; border-radius: 5px; }
+        #close-btn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #FF0000;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="scene-container"></div>
+    <div id="label-container"></div>
+
+    <div id="info-panel">
+        <button id="close-btn">X</button>
+        <h2 id="event-title"></h2>
+        <p><strong id="event-date"></strong></p>
+        <img id="event-image" src="" alt="Icono del evento">
+        <p id="event-description"></p>
+    </div>
+
+    <script>
+        // --- Datos de la línea de tiempo (sin Pictográfica) ---
+        const timelineData = [
+            { name: "Cuneiforme", date: "3500 a.C.", description: "La escritura cuneiforme se desarrolló en Mesopotamia, utilizando marcas en forma de cuña sobre tablillas de arcilla.", icon: "cune.jpg", positionZ: 0, symbol: "C" },
+            { name: "Alfabeto Fenicio", date: "1500 a.C.", description: "El alfabeto fenicio es uno de los primeros alfabetos fonéticos y sirvió de base fundamental para los alfabetos griego y latino.", icon: "feni.jpg", positionZ: 30, symbol: "F" },
+            { name: "Alfabeto Griego", date: "750 a.C.", description: "El alfabeto griego adaptó el fenicio, introduciendo las vocales, y fue crucial para la literatura, la ciencia y la filosofía occidentales.", icon: "griego.jpg", positionZ: 60, symbol: "G" },
+            { name: "Alfabeto Etrusco", date: "700 a.C.", description: "El alfabeto etrusco, usado en la península itálica, fue un puente clave entre el alfabeto griego y el eventual desarrollo del alfabeto latino.", icon: "estructo.jpg", positionZ: 90, symbol: "E" },
+            { name: "Alfabeto Latino", date: "600 a.C.", description: "El alfabeto latino se expandió con el Imperio Romano, convirtiéndose en el sistema de escritura dominante en Europa.", icon: "latino.jpg", positionZ: 120, symbol: "L" },
+            { name: "Escritura Digital", date: "Siglo XX", description: "La escritura digital, basada en sistemas binarios y Unicode, ha revolucionado la comunicación y el almacenamiento de información en la era moderna.", icon: "digital.jpg", positionZ: 150, symbol: "D" }
+        ];
+
+        // --- Configuración Three.js ---
+        const container = document.getElementById('scene-container');
+        const labelContainer = document.getElementById('label-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x02020a);
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        // Posición original de la cámara (de 0 a 150)
+        camera.position.set(0, 10, -20); 
+        camera.lookAt(0, 0, 75);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        container.appendChild(renderer.domElement);
+
+        const labelRenderer = new THREE.CSS2DRenderer();
+        labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        labelRenderer.domElement.style.position = 'absolute';
+        labelRenderer.domElement.style.top = '0px';
+        labelContainer.appendChild(labelRenderer.domElement);
+
+        const clock = new THREE.Clock();
+        
+        // OrbitControls asignado al canvas para la correcta captura de eventos (PC y Móvil)
+        const controls = new THREE.OrbitControls(camera, renderer.domElement); 
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.screenSpacePanning = false;
+        controls.minDistance = 10;
+        controls.maxDistance = 300;
+        controls.maxPolarAngle = Math.PI / 2.2;
+        controls.target.set(0, 0, 75);
+        controls.update();
+
+        const timelineNodes = [];
+        const nodeLabels = [];
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let intersectedNode = null;
+        const originalNodeColor = 0x000000;
+        const hoverEmissiveColor = 0x88FFFF;
+        const baseEmissiveColor = 0x00FFFF;
+        const shootingStars = [];
+
+        // --- Nave espacial (marco de cabina) ---
+        function createShipCockpit() {
+            const mat = new THREE.MeshStandardMaterial({
+                color: 0x111111,
+                metalness: 0.9,
+                roughness: 0.1,
+                emissive: 0x00FFFF,
+                emissiveIntensity: 0.05
+            });
+
+            const wing1 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 20, 10), mat);
+            wing1.position.set(-15, 0, -20);
+            wing1.rotation.z = Math.PI / 2;
+            camera.add(wing1);
+
+            const wing2 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 20, 10), mat);
+            wing2.position.set(15, 0, -20);
+            wing2.rotation.z = Math.PI / 2;
+            camera.add(wing2);
+
+            const beam = new THREE.Mesh(new THREE.BoxGeometry(30, 0.5, 10), mat);
+            beam.position.set(0, -10, -20);
+            camera.add(beam);
+
+            const panelLight = new THREE.Mesh(new THREE.BoxGeometry(5, 0.1, 1), new THREE.MeshBasicMaterial({ color: 0x00FF88 }));
+            panelLight.position.set(0, -9.5, -10);
+            camera.add(panelLight);
+        }
+
+        // --- Sistema Solar (sin cambios) ---
+        const solarSystem = new THREE.Group();
+        solarSystem.position.set(100, 50, -150);
+        solarSystem.rotation.x = Math.PI / 8;
+        scene.add(solarSystem);
+        const planetsData = [
+            { name: 'Sol', size: 30, distance: 0, color: 0xFFDD00, speed: 0.005 },
+            { name: 'Mercurio', size: 2, distance: 60, color: 0x888888, speed: 0.05 },
+            { name: 'Venus', size: 3.5, distance: 90, color: 0xFFBB00, speed: 0.04 },
+            { name: 'Tierra', size: 4, distance: 130, color: 0x0088FF, speed: 0.03, moon: { size: 1, distance: 8, color: 0xAAAAAA, speed: 0.1 } },
+            { name: 'Marte', size: 2.5, distance: 180, color: 0xFF4400, speed: 0.025 },
+            { name: 'Júpiter', size: 15, distance: 300, color: 0xCCAA88, speed: 0.015 },
+            { name: 'Saturno', size: 12, distance: 400, color: 0xEECC99, speed: 0.01, ring: { inner: 14, outer: 22, color: 0x777777 } },
+        ];
+        function createSolarSystem() {
+            const sunGeom = new THREE.SphereGeometry(planetsData[0].size, 64, 64);
+            const sunMat = new THREE.MeshStandardMaterial({ emissive: 0xFF8800, emissiveIntensity: 2, color: 0xFFEEAA });
+            const sun = new THREE.Mesh(sunGeom, sunMat);
+            solarSystem.add(sun);
+            solarSystem.add(new THREE.PointLight(0xFFCC00, 5, 1500));
+            planetsData.slice(1).forEach(p => {
+                const orbitPivot = new THREE.Object3D();
+                solarSystem.add(orbitPivot);
+                const planet = new THREE.Mesh(new THREE.SphereGeometry(p.size, 32, 32), new THREE.MeshStandardMaterial({ color: p.color }));
+                planet.position.x = p.distance;
+                planet.userData.speed = p.speed;
+                orbitPivot.add(planet);
+                if (p.ring) {
+                    const ring = new THREE.Mesh(new THREE.RingGeometry(p.ring.inner, p.ring.outer, 64), new THREE.MeshStandardMaterial({ color: p.ring.color, side: THREE.DoubleSide }));
+                    ring.rotation.x = Math.PI / 2;
+                    planet.add(ring);
+                }
+                if (p.moon) {
+                    const moonPivot = new THREE.Object3D();
+                    planet.add(moonPivot);
+                    const moon = new THREE.Mesh(new THREE.SphereGeometry(p.moon.size, 16, 16), new THREE.MeshStandardMaterial({ color: p.moon.color }));
+                    moon.position.x = p.moon.distance;
+                    moon.userData.speed = p.moon.speed;
+                    moonPivot.add(moon);
+                    planet.userData.moonPivot = moonPivot;
+                }
+            });
+        }
+        function updateSolarSystem(delta) {
+            solarSystem.rotation.y += delta * 0.02;
+            solarSystem.children.forEach(obj => {
+                if (obj.name && obj.name.startsWith("OrbitPivot_")) obj.rotation.y += delta * 0.01;
+            });
+        }
+
+        // --- Fondo estelar (sin cambios) ---
+        function createParticles() {
+            const geom = new THREE.BufferGeometry();
+            const pos = [];
+            for (let i = 0; i < 8000; i++) pos.push((Math.random() - 0.5) * 1200, (Math.random() - 0.5) * 1200, (Math.random() - 0.5) * 1200);
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            scene.add(new THREE.Points(geom, new THREE.PointsMaterial({ size: 0.4, opacity: 0.6, blending: THREE.AdditiveBlending })));
+        }
+
+        // --- Línea de tiempo ---
+        function createSymbolTexture(symbol) {
+            const size = 256, canvas = document.createElement('canvas');
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = 'rgba(0,0,0,0.8)';
+            ctx.fillRect(0, 0, size, size);
+            ctx.font = 'bold 150px sans-serif'; 
+            ctx.fillStyle = '#00FFFF';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.shadowColor = '#00FFFF';
+            ctx.shadowBlur = 15;
+            ctx.fillText(symbol, size / 2, size / 2 + 10);
+            return new THREE.CanvasTexture(canvas);
+        }
+        function createTimeline() {
+            // Longitud original del cilindro (180, de 0 a 150)
+            const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 180, 64), new THREE.MeshStandardMaterial({ color: 0x00001a, emissive: 0x00FFFF, opacity: 0.15, transparent: true }));
+            axis.rotation.x = Math.PI / 2;
+            axis.position.z = 75; // Centro de 0 a 150
+            scene.add(axis);
+            timelineData.forEach(ev => {
+                const node = new THREE.Mesh(new THREE.SphereGeometry(3.5, 32, 32), new THREE.MeshPhongMaterial({ color: originalNodeColor, emissive: baseEmissiveColor, map: createSymbolTexture(ev.symbol) }));
+                node.position.set(0, 0, ev.positionZ);
+                node.userData = { ...ev, originalScale: 1 };
+                scene.add(node);
+                timelineNodes.push(node);
+                const labelDiv = document.createElement('div');
+                labelDiv.className = 'node-label';
+                labelDiv.textContent = ev.name;
+                const label = new THREE.CSS2DObject(labelDiv);
+                label.position.set(0, 8, ev.positionZ);
+                scene.add(label);
+                nodeLabels.push(label);
+            });
+        }
+
+        // --- Luces ---
+        scene.add(new THREE.AmbientLight(0x001122, 0.2));
+        scene.add(new THREE.PointLight(0x00FFFF, 0.3, 150)).position.set(20, 30, -30);
+
+        // --- Panel informativo ---
+        const infoPanel = document.getElementById('info-panel');
+        const eventTitle = document.getElementById('event-title');
+        const eventDate = document.getElementById('event-date');
+        const eventDesc = document.getElementById('event-description');
+        const eventImg = document.getElementById('event-image');
+        const closeBtn = document.getElementById('close-btn');
+        
+        function hideInfoPanel() { 
+            infoPanel.style.display = 'none'; 
+            controls.enabled = true; 
+        }
+
+        // --- Eventos de interacción (PC + Móvil) ---
+        
+        function handleInteraction(clientX, clientY) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            return raycaster.intersectObjects(timelineNodes);
+        }
+
+        function showNodeInfo(intersects) {
+            if (intersects.length > 0) {
+                const data = intersects[0].object.userData;
+                eventTitle.textContent = data.name;
+                eventDate.textContent = data.date;
+                eventDesc.textContent = data.description;
+                eventImg.src = data.icon;
+                infoPanel.style.display = 'block';
+                
+                controls.enabled = false; 
+            }
+        }
+
+        // **PC: Click para seleccionar (en el canvas del renderizador)**
+        renderer.domElement.addEventListener('click', e => {
+            if (infoPanel.style.display !== 'block') {
+                showNodeInfo(handleInteraction(e.clientX, e.clientY));
+            }
+        });
+
+        // **MÓVIL: Tap (touchstart) para seleccionar (en el canvas del renderizador)**
+        renderer.domElement.addEventListener('touchstart', e => {
+            if (e.touches.length === 1 && infoPanel.style.display !== 'block') {
+                const t = e.touches[0];
+                showNodeInfo(handleInteraction(t.clientX, t.clientY));
+            }
+        }, { passive: false }); 
+
+        // PC: Hover para efectos 
+        window.addEventListener('mousemove', e => handleInteraction(e.clientX, e.clientY));
+        
+        // Cierre del Panel
+        closeBtn.addEventListener('click', hideInfoPanel);
+
+        // --- Redimensionamiento ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- Inicializar ---
+        createParticles();
+        createTimeline();
+        createSolarSystem();
+        createShipCockpit();
+
+        // --- Animación ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            controls.update(); 
+            updateSolarSystem(delta);
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
